@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Pin it — waar kom jij vandaan?</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    :root{
+      --fab: 68px; --icon: 28px; --gap: 14px;
+      --accent: #0d6efd; --accent-press: #0b5ed7;
+    }
+    @media (pointer: coarse){ :root{ --fab: 76px; --icon: 32px; --gap: 16px; } }
+
+    .leaflet-container .leaflet-tile,
+    .leaflet-container img.leaflet-image-layer { max-width: none !important; }
+
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    body { display: grid; grid-template-rows: auto 1fr; }
+
+    header {
+      display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 12px;
+      align-items: center; padding: 8px 12px; border-bottom: 1px solid #e5e5e5; background: #fff;
+    }
+    .brand {
+      display:flex; align-items:center; gap:10px; min-width: 0;
+    }
+    .brand img {
+      width: 44px; height: 44px; object-fit: contain; border-radius: 8px;
+      background:#fff;
+    }
+    .brand-text { display:flex; flex-direction:column; line-height: 1.2; }
+    .brand-title { font-size: 18px; font-weight: 700; margin: 0; }
+    .brand-sub  { font-size: 14px; color:#444; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .btn {
+      border: 1px solid #cfcfcf; background: #f7f7f7;
+      padding: 8px 12px; border-radius: 8px; cursor: pointer; min-height: 40px;
+    }
+    .btn:hover { background: #eee; }
+    #colorPicker { width: 44px; height: 44px; padding: 0; border-radius: 8px; }
+
+    #map { position: relative; width: 100%; height: 100%; }
+    .crosshair {
+      position: absolute; z-index: 500; left: 50%; top: 50%;
+      width: 18px; height: 18px; margin-left: -9px; margin-top: -9px;
+      pointer-events: none; border: 2px solid #333; border-radius: 50%; opacity: .25;
+    }
+
+    .fab {
+      position: absolute; z-index: 600; width: var(--fab); height: var(--fab);
+      border-radius: 50%; border: none; background: var(--accent); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      box-shadow: 0 10px 22px rgba(0,0,0,.22), 0 4px 8px rgba(0,0,0,.18);
+      cursor: pointer; transition: transform .06s ease, background .15s ease; touch-action: manipulation;
+    }
+    .fab:active { transform: translateY(1px) scale(.99); background: var(--accent-press); }
+    .fab:focus-visible { outline: 3px solid rgba(13,110,253,.35); outline-offset: 2px; }
+    .fab svg { width: var(--icon); height: var(--icon); fill: #fff; display: block; }
+
+    #fabPin {
+      left: 50%; bottom: var(--gap); transform: translateX(-50%);
+      width: auto; min-width: 220px; height: calc(var(--fab) + 2px);
+      border-radius: 999px; padding: 0 18px; font-size: 16px; font-weight: 600;
+    }
+    #fabZoomIn  { right: var(--gap); bottom: calc(var(--gap) + var(--fab) + var(--gap)); }
+    #fabZoomOut { right: var(--gap); bottom: var(--gap); }
+
+    .arrow-group {
+      position: absolute; left: var(--gap); bottom: var(--gap); z-index: 600;
+      display: grid; gap: var(--gap);
+      grid-template-areas:
+        ". up ."
+        "left . right"
+        ". down .";
+      grid-template-columns: var(--fab) var(--fab) var(--fab);
+      grid-template-rows:    var(--fab) var(--fab) var(--fab);
+    }
+    #fabUp    { grid-area: up; }
+    #fabDown  { grid-area: down; }
+    #fabLeft  { grid-area: left; }
+    #fabRight { grid-area: right; }
+
+    @media (max-width: 740px){
+      header { grid-template-columns: auto 1fr auto; grid-auto-rows: auto; row-gap: 8px; }
+      .brand-sub { white-space: normal; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <!-- Logo + titel + onderregel -->
+    <div class="brand">
+      <img src="moller-logo.png" alt="Dr. Mollercollege Waalwijk" />
+      <div class="brand-text">
+        <p class="brand-title">Dr. Mollercollege Waalwijk</p>
+        <p class="brand-sub">prik de prikker op de plek waar je woont</p>
+      </div>
+    </div>
+
+    <!-- Vulruimte -->
+    <div style="flex:1"></div>
+
+    <!-- Controls die in de header mogen blijven -->
+    <input id="colorPicker" type="color" value="#d00000" title="Kies pin-kleur"/>
+    <button id="mollerBtn" class="btn" title="Centreer op Dr. Mollercollege">🏫 Moller</button>
+    <button id="exportBtn" class="btn" title="Exporteer pins als CSV">⬇️ Export</button>
+    <button id="undoBtn" class="btn" disabled title="Undo laatste pin">↩️ Undo</button>
+  </header>
+
+  <div id="map">
+    <div class="crosshair"></div>
+
+    <!-- FAB: Pin op midden -->
+    <button id="fabPin" class="fab" aria-label="Pin op midden">➕ Pin op midden</button>
+
+    <!-- Zoom-FABs -->
+    <button id="fabZoomIn" class="fab" aria-label="Zoom in" title="Zoom in">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+    </button>
+    <button id="fabZoomOut" class="fab" aria-label="Zoom uit" title="Zoom uit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z"/></svg>
+    </button>
+
+    <!-- Pijlen (chevrons) -->
+    <div class="arrow-group" aria-label="Kaart verschuiven">
+      <button id="fabUp" class="fab" aria-label="Kaart omhoog" title="Omhoog">
+        <svg viewBox="0 0 24 24"><path d="M7.41 14.59 12 10l4.59 4.59L18 13l-6-6-6 6z"/></svg>
+      </button>
+      <button id="fabLeft" class="fab" aria-label="Kaart links" title="Links">
+        <svg viewBox="0 0 24 24"><path d="M14.59 16.59 10 12l4.59-4.59L13 6l-6 6 6 6z"/></svg>
+      </button>
+      <button id="fabRight" class="fab" aria-label="Kaart rechts" title="Rechts">
+        <svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6-1.59-1.41L13 12 8.41 7.41z"/></svg>
+      </button>
+      <button id="fabDown" class="fab" aria-label="Kaart omlaag" title="Omlaag">
+        <svg viewBox="0 0 24 24"><path d="m7.41 9.41 4.59 4.59 4.59-4.59L18 11l-6 6-6-6z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+  (function(){
+    const STORAGE_KEY = "pins_logo_header_v1";
+    const todayISO = new Date().toISOString().slice(0,10);
+    const DEFAULT_CENTER = [51.6866, 5.0706], DEFAULT_ZOOM = 12;
+
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+    const startCenter = Array.isArray(saved.view?.center) ? saved.view.center : DEFAULT_CENTER;
+    const startZoom   = Number.isFinite(saved.view?.zoom) ? saved.view.zoom : DEFAULT_ZOOM;
+
+    const map = L.map('map', { zoomControl:false }).setView(startCenter, startZoom);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+
+    let currentColor = document.getElementById('colorPicker').value;
+    const markers = L.layerGroup().addTo(map);
+    const order = [];
+
+    function markerOptions(color=currentColor){
+      const z = map.getZoom();
+      const r = Math.min(14, Math.max(1, Math.round((z - 7) * 1.3)));
+      return { radius:r, color, fillColor:color, fillOpacity:0.78, weight:1.2 };
+    }
+
+    function updateUndo(){ document.getElementById('undoBtn').disabled = markers.getLayers().length===0; }
+    function snapshot(){
+      const features=[];
+      markers.eachLayer(l=>{
+        const {lat,lng}=l.getLatLng();
+        const color=l.options?.color||currentColor;
+        features.push({ type:"Feature", geometry:{type:"Point",coordinates:[lng,lat]}, properties:{date:todayISO,color} });
+      });
+      return { type:"FeatureCollection", features, view:{ center:[map.getCenter().lat,map.getCenter().lng], zoom: map.getZoom() } };
+    }
+    function saveNow(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); updateUndo(); }
+    function restore(){
+      (saved.features||[]).forEach(f=>{
+        const [lng,lat]=f.geometry.coordinates;
+        addPoint(L.latLng(lat,lng), f.properties?.color||currentColor, false);
+      });
+      updateUndo();
+    }
+
+    function addPoint(latlng,color=currentColor,doSave=true){
+      const c=L.circleMarker(latlng, markerOptions(color));
+      c.options.color=color; c.options.fillColor=color;
+      markers.addLayer(c); order.push(c);
+      if (doSave) saveNow();
+    }
+
+    // Kaartinteractie
+    map.on('click', e=> addPoint(e.latlng));
+    map.on('zoomend', ()=>{ markers.eachLayer(l=> l.setStyle(markerOptions(l.options.color||currentColor))); saveNow(); });
+    map.on('moveend', saveNow);
+    document.getElementById('colorPicker').addEventListener('input', ()=> currentColor=document.getElementById('colorPicker').value);
+
+    // Undo / Export / Moller
+    document.getElementById('undoBtn').addEventListener('click', (e)=>{ e.stopPropagation(); e.preventDefault(); const last=order.pop(); if(last){markers.removeLayer(last); saveNow();} });
+    document.getElementById('exportBtn').addEventListener('click', (e)=>{
+      e.stopPropagation(); e.preventDefault();
+      const rows=[["date","lat","lng","color"]];
+      markers.eachLayer(l=>{const {lat,lng}=l.getLatLng(); rows.push([todayISO,lat,lng,l.options.color]);});
+      const csv=rows.map(r=> r.join(",")).join("\n");
+      const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob);
+      const a=document.createElement('a'); a.href=url; a.download='pins.csv'; a.click(); URL.revokeObjectURL(url);
+    });
+    document.getElementById('mollerBtn').addEventListener('click', (e)=>{ e.stopPropagation(); e.preventDefault(); map.setView([51.6889,5.0658],17); });
+
+    // Helpers
+    const stop = (ev)=>{ ev.stopPropagation(); ev.preventDefault(); };
+    function panFrac(dxSign, dySign){
+      const size = map.getSize();
+      const step = Math.round(Math.min(size.x, size.y) * 0.28);
+      map.panBy([dxSign*step, dySign*step], { animate:true, duration:0.35, easeLinearity:0.25 });
+    }
+
+    // FAB acties
+    document.getElementById('fabPin').addEventListener('click', (e)=>{ stop(e); addPoint(map.getCenter()); if (navigator?.vibrate) navigator.vibrate(10); });
+    document.getElementById('fabZoomIn').addEventListener('click', (e)=>{ stop(e); map.zoomIn(1,{animate:true}); });
+    document.getElementById('fabZoomOut').addEventListener('click', (e)=>{ stop(e); map.zoomOut(1,{animate:true}); });
+
+    document.getElementById('fabUp').addEventListener('click',   (e)=>{ stop(e); panFrac(0,-1); });
+    document.getElementById('fabDown').addEventListener('click', (e)=>{ stop(e); panFrac(0, 1); });
+    document.getElementById('fabLeft').addEventListener('click', (e)=>{ stop(e); panFrac(-1,0); });
+    document.getElementById('fabRight').addEventListener('click',(e)=>{ stop(e); panFrac(1, 0); });
+
+    restore();
+    window.addEventListener('beforeunload', saveNow, { passive:true });
+  })();
+  </script>
+</body>
+</html>
